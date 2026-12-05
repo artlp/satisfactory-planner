@@ -4,7 +4,9 @@ const $ = s => document.querySelector(s);
 const uid = () => Math.random().toString(36).slice(2, 9);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const pct = v => Math.round(v * 100) + '%';
-const tiers = () => [...DATA.belts, ...DATA.pipes];
+// Drone/truck/train links have no fixed speed: unlimited unless the edge has a measured rate (the sim gives unknown tiers no cap)
+const TRANSPORT = ['Drone', 'Truck', 'Train'];
+const tiers = () => [...DATA.belts, ...DATA.pipes, ...TRANSPORT.map(name => ({ name }))];
 const recipeLabel = r => `${r.name} — ${DATA.buildings[r.building]}`;
 // MW a generator node makes right now (power scales linearly with clock and count)
 // MW a machine or extractor draws at full speed: base × (clock/100)^1.321929 per building, as in the game
@@ -201,11 +203,11 @@ function renderWires(temp) {
     if (!nodeById(e.from) || !nodeById(e.to)) continue;
     const a = portPos(e.from, 'out'), b = portPos(e.to, 'in'), d = curve(a, b), r = RES.edges[e.id];
     const full = r && r.util >= FULL, state = full ? (beltLimits(e) ? 'full' : 'maxed') : r?.total > 0 ? 'flow' : 'none';
-    const cls = `wire ${state} ${sel?.edge === e.id ? 'sel' : ''}`;
+    const cls = `wire ${state} ${sel?.edge === e.id ? 'sel' : ''} ${TRANSPORT.includes(e.tier) ? 'transport' : ''}`;
     const items = r ? Object.keys(r.flow).filter(i => r.flow[i] > 0.01) : [];
     const what = e.item ? itemName(e.item) : items.length === 1 ? itemName(items[0]) : items.length ? `${items.length} items` : '';
-    const free = r ? r.cap - r.total : 0;
-    const label = r ? `${what} ${fmt(r.total)}/${fmt(r.cap)}${e.measured ? ' measured' : !full && free > 0.05 ? ` · ${fmt(free)} free` : ''}` : '';
+    const free = r ? r.cap - r.total : 0, capped = r?.cap < 1e8;
+    const label = r ? `${TRANSPORT.includes(e.tier) ? e.tier + ' · ' : ''}${what} ${fmt(r.total)}${capped ? '/' + fmt(r.cap) : '/min'}${e.measured ? ' measured' : capped && !full && free > 0.05 ? ` · ${fmt(free)} free` : ''}` : '';
     svg += `<path class="hit" data-edge="${e.id}" d="${d}"/><path class="${cls}" d="${d}"/>` +
       `<text class="${full ? state : ''}" x="${(a.x + b.x) / 2}" y="${(a.y + b.y) / 2 - 6}" text-anchor="middle">${esc(label)}</text>`;
   }
@@ -342,6 +344,20 @@ function paste(c, dx, dy) {
   renderCanvas(); selectNodes(Object.values(map)); changed();
 }
 
+// Machines this node could feed or be fed by (matching items, not yet linked): for links across the map.
+function linkChoices(n) {
+  const r = RES.nodes[n.id], where = m => { const z = zoneOf(m); return z ? ` (${zoneName(z)})` : ''; }, out = [];
+  for (const m of G.nodes) {
+    const mr = RES.nodes[m.id];
+    if (m === n || !mr) continue;
+    for (const i in r?.maxOut ?? {}) if (m.type === 'machine' && i in mr.maxIn && !G.edges.some(e => e.from === n.id && e.to === m.id))
+      out.push([`${n.id}>${m.id}`, `${itemName(i)} → ${nodeTitle(m)[0]}${where(m)}`]);
+    for (const i in r?.maxIn ?? {}) if (i in mr.maxOut && !G.edges.some(e => e.from === m.id && e.to === n.id))
+      out.push([`${m.id}>${n.id}`, `${itemName(i)} ← ${nodeTitle(m)[0]}${where(m)}`]);
+  }
+  return out.sort((a, b) => a[1].localeCompare(b[1]));
+}
+
 function connect(from, to) {
   const src = nodeById(from);
   let item = null;
@@ -467,13 +483,15 @@ function renderForm() {
       h += `<label class="inline" style="margin-bottom:6px"><input type="checkbox" data-k="target" ${n.target ? 'checked' : ''}> Plan a target rate</label>`;
       if (n.target) h += field(`Want ${esc(itemName(main))} /min`, `<input data-k="target" type="number" min="0" step="any" value="${n.target}">`);
     }
+    const links = linkChoices(n);
+    if (links.length) h += field('Connect without dragging', `<select id="linkSel"><option value="">pick a machine…</option>${options(links, '')}</select>`);
     h += `<div class="row"><button id="dupBtn">Duplicate</button><button class="danger" id="delBtn">Delete</button></div>`;
     f.innerHTML = h;
   } else if (sel?.edge) {
     const e = G.edges.find(x => x.id === sel.edge), src = nodeById(e.from);
     const outs = src.type === 'machine' ? recipe(src.recipe)?.out.map(o => [o[0], itemName(o[0])]) ?? [] : allItems();
     f.innerHTML = `<h2>${esc(nodeTitle(src)[0])} → ${esc(nodeTitle(nodeById(e.to))[0])}</h2>` +
-      field('Belt / pipe', `<select data-k="tier">${options(tiers().map(t => [t.name, `${t.name} (${t.rate}/min)`]), e.tier)}</select>`) +
+      field('Belt / pipe', `<select data-k="tier">${options(tiers().map(t => [t.name, t.rate ? `${t.name} (${t.rate}/min)` : `${t.name} (no limit, set measured)`]), e.tier)}</select>`) +
       field('Measured in game /min', `<input data-k="measured" type="number" min="0" step="any" value="${e.measured ?? ''}" placeholder="empty = use belt speed">`) +
       `<div class="muted" style="margin:-4px 0 8px">Type what your throughput monitor shows. The planner then treats this belt as only carrying that much.</div>` +
       field(src.type === 'machine' ? 'Output port carries' : 'Only carry (smart splitter filter)',
@@ -509,6 +527,7 @@ function renderForm() {
     if (k === 'extractor' && !extractor(v).allowed.includes(obj.item)) obj.item = extractor(v).allowed[0];
     renderCanvas(); renderForm(); changed();
   }));
+  $('#linkSel')?.addEventListener('change', ev => { const [a, b] = ev.target.value.split('>'); if (a) connect(a, b); });
   $('#delBtn')?.addEventListener('click', removeSelected);
   $('#dupBtn')?.addEventListener('click', () => paste(copySelection(), 30, 30));
 }
