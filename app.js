@@ -485,6 +485,7 @@ function renderForm() {
     }
     const links = linkChoices(n);
     if (links.length) h += field('Connect without dragging', `<select id="linkSel"><option value="">pick a machine…</option>${options(links, '')}</select>`);
+    if (Object.keys(RES.nodes[n.id]?.maxIn ?? {}).length) h += `<div class="row"><button id="feedBtn">Add matching inputs</button></div>`;
     h += `<div class="row"><button id="dupBtn">Duplicate</button><button class="danger" id="delBtn">Delete</button></div>`;
     f.innerHTML = h;
   } else if (sel?.edge) {
@@ -530,6 +531,21 @@ function renderForm() {
   $('#linkSel')?.addEventListener('change', ev => { const [a, b] = ev.target.value.split('>'); if (a) connect(a, b); });
   $('#delBtn')?.addEventListener('click', removeSelected);
   $('#dupBtn')?.addEventListener('click', () => paste(copySelection(), 30, 30));
+  $('#feedBtn')?.addEventListener('click', () => addInputsFor(nodeById(sel.node)));
+}
+
+// One Input node per item the machine consumes, at its full-speed rate, belted in and stacked to its left.
+function addInputsFor(n) {
+  const need = Object.entries(RES.nodes[n.id].maxIn);
+  need.forEach(([item, rate], k) => {
+    const m = { id: uid(), type: 'input', item, rate: Math.round(rate * 1000) / 1000, x: n.x - 260, y: Math.round(n.y + (k - (need.length - 1) / 2) * 90) };
+    G.nodes.push(m);
+    // the default belt/pipe, or the first faster one that carries the whole rate
+    const list = DATA.items[item]?.fluid ? DATA.pipes : DATA.belts, def = list.findIndex(t => t.name === $(DATA.items[item]?.fluid ? '#defPipe' : '#defBelt').value);
+    const tier = list.slice(def).find(t => t.rate >= rate) ?? list.at(-1);
+    G.edges.push({ id: uid(), from: m.id, to: n.id, tier: tier.name, item: null });
+  });
+  renderCanvas(); select({ node: n.id }); changed();
 }
 
 function rateTable(rows) {
