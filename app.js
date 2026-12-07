@@ -534,15 +534,34 @@ function renderForm() {
   $('#feedBtn')?.addEventListener('click', () => addInputsFor(nodeById(sel.node)));
 }
 
-// One Input node per item the machine consumes, at its full-speed rate, belted in and stacked to its left.
+// Items a belt can bring: its filter, else what its source makes (looking back through splitters/mergers).
+const carries = (e, seen = new Set()) => {
+  const s = nodeById(e.from);
+  if (e.item) return [e.item];
+  if (seen.has(s.id)) return [];
+  seen.add(s.id);
+  return JUNCTIONS.includes(s.type) ? G.edges.filter(x => x.to === s.id).flatMap(x => carries(x, seen))
+    : s.type === 'input' ? [s.item] : Object.keys(RES.nodes[s.id]?.maxOut ?? {});
+};
+
+// Feed every item the machine consumes at its full-speed rate: retune Input nodes that only feed this machine,
+// add one (belted in, stacked to its left) for each item nothing brings yet, leave other feeds alone.
 function addInputsFor(n) {
-  const need = Object.entries(RES.nodes[n.id].maxIn);
+  const need = Object.entries(RES.nodes[n.id].maxIn), into = G.edges.filter(e => e.to === n.id);
   need.forEach(([item, rate], k) => {
-    const m = { id: uid(), type: 'input', item, rate: Math.round(rate * 1000) / 1000, x: n.x - 260, y: Math.round(n.y + (k - (need.length - 1) / 2) * 90) };
-    G.nodes.push(m);
+    rate = Math.round(rate * 1000) / 1000;
     // the default belt/pipe, or the first faster one that carries the whole rate
     const list = DATA.items[item]?.fluid ? DATA.pipes : DATA.belts, def = list.findIndex(t => t.name === $(DATA.items[item]?.fluid ? '#defPipe' : '#defBelt').value);
     const tier = list.slice(def).find(t => t.rate >= rate) ?? list.at(-1);
+    const own = into.find(e => { const s = nodeById(e.from); return s.type === 'input' && s.item === item && G.edges.filter(x => x.from === s.id).length === 1; });
+    if (own) {
+      nodeById(own.from).rate = rate;
+      if ((tiers().find(t => t.name === own.tier)?.rate ?? Infinity) < rate) own.tier = tier.name; // only ever upgrade
+      return;
+    }
+    if (into.some(e => carries(e).includes(item))) return;
+    const m = { id: uid(), type: 'input', item, rate, x: n.x - 260, y: Math.round(n.y + (k - (need.length - 1) / 2) * 90) };
+    G.nodes.push(m);
     G.edges.push({ id: uid(), from: m.id, to: n.id, tier: tier.name, item: null });
   });
   renderCanvas(); select({ node: n.id }); changed();
