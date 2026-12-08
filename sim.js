@@ -47,9 +47,11 @@
     }
 
     // free space for `item` in node s
+    let rawPushing = false;
     function space(s, item) {
       if (s.kind === 'sink') return Infinity;
-      if (s.cap) return Math.max(0, s.cap - sum(s.in));
+      // extractors/inputs fill a junction only halfway, so a recycled byproduct (water) always fits in
+      if (s.cap) return Math.max(0, (rawPushing ? s.cap / 2 : s.cap) - sum(s.in));
       if (s.need[item] === undefined) return 0;
       return Math.max(0, s.need[item] * BUF - (s.in[item] || 0));
     }
@@ -130,6 +132,7 @@
       const raw = s => s.kind === 'extractor' || s.kind === 'input';
       for (const s of [...order.filter(s => !raw(s)), ...order.filter(raw)]) {
         const list = outEdges[s.n.id];
+        rawPushing = raw(s);
         if (!list.length || s.kind === 'sink') continue;
         const pool = s.cap ? s.in : s.out, total = sum(pool);
         // a belt may use what it left unused last tick (at most one tick's worth), so ticks where

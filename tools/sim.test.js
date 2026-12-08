@@ -114,4 +114,16 @@ near(r.nodes.a.maxIn.Desc_IronPlate_C, 30, 'amplifier keeps inputs');
 r = simulate({ nodes: [{ ...m('c', 'Recipe_IronPlate_C'), sloops: 5 }], edges: [] }, data);
 near(r.nodes.c.maxOut.Desc_IronPlate_C, 40, 'amplifier capped at slot count');
 
+// byproduct water looped through a merger that a pump also feeds: the pump throttles, the loop doesn't deadlock
+const inp = (id, item, rate) => ({ id, type: 'input', item, rate });
+r = simulate({ nodes: [inp('n2', 'Desc_NitrogenGas_C', 64), inp('pl', 'Desc_IronPlate_C', 6), inp('su', 'Desc_Sulfur_C', 8),
+  inp('si', 'Desc_Silica_C', 14), inp('nw', 'Desc_NuclearWaste_C', 30), { ...miner('pw', 'Build_WaterPump_C', 'Desc_Water_C'), clock: 13.3 },
+  { id: 'mg', type: 'merger' }, { ...m('na', 'Recipe_NitricAcid_C', 2), clock: 13.333 }, { ...m('sa', 'Recipe_SulfuricAcid_C'), clock: 16 },
+  { ...m('nf', 'Recipe_NonFissileUranium_C'), clock: 53.34, sloops: 2 }, { id: 'k', type: 'sink' }],
+  edges: [e('n2', 'na', 'Pipeline Mk.1'), e('pl', 'na'), e('su', 'sa'), e('si', 'nf'), e('nw', 'nf'), e('pw', 'mg', 'Pipeline Mk.1'),
+    e('mg', 'na', 'Pipeline Mk.1'), e('mg', 'sa', 'Pipeline Mk.1'), e('na', 'nf', 'Pipeline Mk.1'), e('sa', 'nf', 'Pipeline Mk.1'),
+    e('nf', 'mg', 'Pipeline Mk.1', 'Desc_Water_C'), e('nf', 'k', 'Conveyor Belt Mk.5', 'Desc_NonFissibleUranium_C')] }, data);
+near(r.nodes.nf.util, 1, 'non-fissile loop runs');
+near(r.edges['pw>mg'].total, 4, 'pump tops up only what recycling misses');
+
 console.log('all sim tests passed');
